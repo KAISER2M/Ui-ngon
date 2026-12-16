@@ -1,1 +1,2186 @@
+-- AutoGK v14 (chi Humanoid): v13 + sua loi + giam chi phi moi frame + mountGui chong mat UI.
+-- Phim: K bat/tat (hoac bam truc tiep tren UI), J Dive.
 
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+while not player do
+	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	player = Players.LocalPlayer
+end
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+------------------------------------------------------------------
+-- CAU HINH ([CHUA HIEU CHUAN] = ban phai tu chinh khi choi thu)
+------------------------------------------------------------------
+local CFG = {
+	START_ENABLED = true,
+	AUTO_TRUST = true,           -- tu do sai so du doan roi tu chinh CURVE_TRUST (false = giu CURVE_TRUST co dinh)
+	AUTO_TRUST_BATCH = 8,        -- so mau cong (kind ~= none) cho moi lan cap nhat
+	PERSIST_TRUST = true,        -- giu CURVE_TRUST da hoc khi chay lai script (luu trong getgenv/_G)
+	REC_TAU = 0.3,               -- giay: khoang so du doan voi thuc te
+	REC_INTERVAL = 0.05,         -- giay giua 2 lan chup du doan
+	UI_ANIMATE = true,           -- vien xoay bang Tween cua UI; false = tat han
+	TOGGLE_KEY = Enum.KeyCode.K,
+	DIVE_TOGGLE_KEY = Enum.KeyCode.J,
+
+	-- Phat hien bong
+	FAST_BALL_SPEED = 67,        -- bong >= toc do nay = "bong manh"
+	FAST_HYSTERESIS = 0.8,
+	MAX_DISTANCE = 32,           -- pham vi phan ung voi bong cham
+	MAX_DISTANCE_FAST = 82,      -- pham vi phan ung voi bong manh
+	CLOSE_RANGE = 12,            -- bong trong ban kinh nay = "gan"
+	CHASE_ONLY_WHEN_GK = false,  -- false = chay ca khi khong phai GK
+	DEBUG = false,
+	BALL_SEARCH_INTERVAL = 0.5,  -- giay giua 2 lan tim bong khi chua co bong
+	BALL_FALLBACK_INTERVAL = 2,  -- giay giua 2 lan quet toan workspace khi tim thuong khong ra
+
+	-- Di chuyen bang Humanoid:Move (khong ghi CFrame de di chuyen)
+	MOVE_COVER_RADIUS = 1.6,     -- [CHUA HIEU CHUAN] studs ngang: diem chan cach root < muc nay = dung yen (khi bong con xa)
+	MOVE_COVER_NEAR = 0.5,       -- [CHUA HIEU CHUAN] bam sat duong bong lan duoi dat khi bong sap toi
+	MOVE_START_HYST = 0.5,       -- [CHUA HIEU CHUAN] studs: dang dung yen thi phai lech them chung nay moi bat dau di
+	MOVE_START_DELAY = 0.04,     -- [CHUA HIEU CHUAN] giay: do tre tu luc ra lenh den luc nguoi that su di
+	MOVE_REACH_SLACK = 0.05,     -- [CHUA HIEU CHUAN] giay: toi muon hon bong bay nhieu giay van tinh la "kip"
+	PLAN_TAU = 0.05,             -- [CHUA HIEU CHUAN] giay: lam muot diem chan (EMA)
+	PLAN_SNAP_DIST = 5.5,        -- [CHUA HIEU CHUAN] studs: diem moi lech hon muc nay = nhay thang khong lam muot
+	PLAN_STALE = 0.3,            -- giay: qua lau khong cap nhat = bat dau lai ke hoach
+	MOVE_BRAKE_TIME = 0.12,      -- [CHUA HIEU CHUAN] giay: gan diem chan giam toc de khong vot lo
+	THREAT_RADIUS = 45,          -- [CHUA HIEU CHUAN] khi khong biet khung thanh: quy dao phai di qua trong ban kinh nay moi phan ung
+
+	-- Xoay mat theo bong
+	FACE_BALL = true,            -- true = luon quay mat ve phia bong khi dang don goc / chan bong
+	FACE_SMOOTH = 18,            -- toc do xoay mat
+
+	-- Nhay (bat duoc ca bong lob qua dau)
+	SIDE_MIN_LAT = 2.0,          -- [CHUA HIEU CHUAN] studs: bong di qua lech khoi root > muc nay = ben TRAI/PHAI
+	JUMP_MIN_HEIGHT = 5.0,       -- [CHUA HIEU CHUAN] studs tren mat dat: diem chan cao hon muc nay = "bong cao"
+	JUMP_ARM_REACH = 2.2,        -- [CHUA HIEU CHUAN] studs: tay voi them tren dinh dau khi dang nhay
+	JUMP_ONLY_FAST = false,      -- false = nhay ca bong bong vua/cham bay qua dau
+	JUMP_MIN_BALL_SPEED = 18,    -- toc do bong toi thieu de kich hoat nhay
+	JUMP_MAX_ABOVE_SLACK = 3.5,  -- [CHUA HIEU CHUAN] du them do cao de van nhay voi bong lob sat tran
+	JUMP_LEAD_AUTO = true,       -- true = tinh thoi diem nhay tu JumpPower/JumpHeight cua Humanoid
+	JUMP_APEX_PAD = 0.04,        -- [CHUA HIEU CHUAN] giay: nhay som hon dinh nhay mot chut
+	JUMP_LEAD_TIME = 0.32,       -- giay: gia tri co dinh khi JUMP_LEAD_AUTO = false
+	JUMP_COOLDOWN = 0.8,         -- giay giua 2 lan nhay tu dong
+
+	-- Bay nguoi (chay lai gan roi bay bat + Dive trong 13 stud)
+	DIVE_CLOSE_ENABLED = true,   -- true = bong trong pham vi DIVE_CLOSE_RANGE thi Dive toi luon
+	DIVE_CLOSE_RANGE = 13,       -- studs: pham vi bong vao la Dive bat ngay
+	DIVE_CLOSE_MIN_SPEED = 6,    -- toc do toi thieu khi Dive tam gan
+	DIVE_ONLY_WHEN_NEEDED = true, -- true = chi Dive khi di bo KHONG kip / sat nut / bong lech goc
+	DIVE_WALK_MARGIN = 0.18,     -- [CHUA HIEU CHUAN] giay: di bo toi som hon bong it hon muc nay -> Dive cho chac
+	DIVE_FORCE_ANGLED = true,    -- bong lech ngang >= SIDE_MIN_LAT thi uu tien Dive khi vao tam
+	DIVE_MIN_SPEED = 22,         -- toc do bong toi thieu moi can Dive tam xa
+	DIVE_DYNAMIC_LEAD = true,    -- true = bong lech it thi Dive muon hon de do hut, bong lech xa thi Dive som
+	DIVE_ON_CENTER_HIGH = false, -- bong cao + o giua: true = van Dive; false = chi nhay
+	DIVE_MOVE_TIME = 0.35,       -- giay: luc Dive, Humanoid:Move theo huong Dive
+	DIVE_SKIP_PASS_DIST = 1.5,   -- [CHUA HIEU CHUAN] studs (3D): bong di qua gan root hon muc nay = than nguoi chan san, khong Dive; 0 = tat
+	DIVE_MAX_REACH = 13.5,       -- [CHUA HIEU CHUAN] studs: tam voi toi da khi Dive cho bong chac chan vao khung thanh
+	DIVE_TRIGGER_RADIUS = 10.5,
+	DIVE_LEAD_TIME = 0.36,
+	CLOSE_NO_DIVE_RANGE = 1.5,   -- chi bo Dive khi bong cham sat nguoi (< 1.5 stud)
+	DIVE_COOLDOWN = 1.2,
+	DIVE_CHASE_PAUSE = 0.4,      -- [CHUA HIEU CHUAN] sau Dive, khong ke hoach lai trong khoang nay de Dive lao di tu do
+
+	-- Ap sat nguoi cam banh & don goc khung thanh
+	RUSH_CARRIER = true,
+	CARRIER_RUSH_RANGE = 26,     -- [CHUA HIEU CHUAN] studs: trong pham vi nay -> di chuyen lai gan nguoi cam banh
+	CARRIER_DIVE_RANGE = 10,     -- [CHUA HIEU CHUAN] studs: vao tam nay -> quay mat Dive bat bong luon
+	CARRIER_IGNORE_TEAM = true,
+	GUARD_ENABLED = true,        -- tu dong dung don goc giua bong va khung thanh khi chua co cu sut
+	GUARD_RANGE = 48,            -- [CHUA HIEU CHUAN] studs: khoang cach tu bong toi khung thanh de bat dau don goc
+	GUARD_DEPTH = 5.5,           -- [CHUA HIEU CHUAN] studs: dung truoc tam khung thanh bao nhieu studs
+
+	-- Khung thanh
+	GOAL_AWARE = true,
+	GOAL_MARGIN = 2.2,           -- [CHUA HIEU CHUAN]
+	GOAL_HORIZON = 1.6,
+	GOAL_MAX_DIST = 150,
+	GOAL_MAX_SPAN = 150,
+	GOAL_REFRESH = 15,
+	GOAL_CHECK_INTERVAL = 1,
+
+	-- Du doan quy dao + bu do tre mang
+	HORIZON = 1.35,
+	SAMPLE_STEP = 1 / 32,
+	GRAVITY_SCALE = 1.0,         -- [CHUA HIEU CHUAN]
+	PING_LEAD_MULT = 2,          -- [CHUA HIEU CHUAN]
+	LEAD_EXTRA = 0.02,
+	LEAD_RECHECK = 0.25,
+	MIN_Y_BELOW_ROOT = 2,
+
+	-- Sut xoay / sut cong (Magnus / Curve)
+	CURVE_MODEL = "auto",        -- "auto" | "accel" | "turn" | "off"
+	CURVE_WINDOW = 0.28,
+	CURVE_MIN_SAMPLES = 4,
+	CURVE_MIN_SPAN = 0.08,
+	CURVE_MIN_HSPEED = 5,
+	CURVE_MAX_ACCEL = 200,       -- [CHUA HIEU CHUAN]
+	CURVE_MAX_ACCEL_Y = 60,      -- [CHUA HIEU CHUAN]
+	CURVE_MAX_TURN = 6,          -- [CHUA HIEU CHUAN]
+	CURVE_USE_VERTICAL = true,
+	CURVE_TRUST = 1.0,           -- [CHUA HIEU CHUAN]
+	CURVE_MIN_ERR = 0.12,
+	CURVE_ACCEPT_RATIO = 0.78,
+	CURVE_BREAK_DV = 25,
+	CURVE_BREAK_DV_RATE = 300,
+	CURVE_BREAK_POS = 8,
+
+	-- Mat dat / do cao
+	BALL_HALF_HEIGHT = 1.0,      -- [CHUA HIEU CHUAN]
+	GROUND_RAY_LENGTH = 300,
+	GROUND_RECHECK = 0.15,
+	MIN_ROOT_HEIGHT = 3,         -- [CHUA HIEU CHUAN]
+	MAX_ROOT_HEIGHT = 14,        -- [CHUA HIEU CHUAN]
+	GOAL_TOP_MARGIN = 1.5,
+	GOAL_HEIGHT_SANITY = 30,
+	IGNORE_OVER_BAR = true,
+	OVER_BAR_SLACK = 1,
+
+	-- Chong ket tren noc khung thanh / nam ngang
+	ROOT_BELOW_GOAL_TOP = 2.0,   -- [CHUA HIEU CHUAN]
+	ROOF_INSET = 1.0,
+	STUCK_TIME = 0.8,            -- [CHUA HIEU CHUAN]
+	SAFE_MAX_ABOVE = 1.5,
+	UPRIGHT_MIN_UP = 0.6,
+
+	-- Auto GK
+	AUTO_GK_ENABLED = true,
+	AUTO_GOALIE_SHOOT = false,
+
+	-- [ESP] Tracer bong + diem chan du doan tren man hinh
+	TRACER_ENABLED = true,
+	TRACER_BALL_COLOR = Color3.fromRGB(0, 255, 170),
+	TRACER_PREDICT_COLOR = Color3.fromRGB(255, 200, 40),
+	TRACER_THICKNESS = 2,
+	TRACER_OPACITY = 0.85,
+	TRACER_DOT_RADIUS = 4,
+	TRACER_PREDICT_MAXAGE = 0.3,
+}
+
+------------------------------------------------------------------
+-- Don dep ban chay truoc (Chong lap lai UI & ket noi cu)
+------------------------------------------------------------------
+local env = (getgenv and getgenv()) or _G
+if env.__AutoGKCleanup then
+	pcall(env.__AutoGKCleanup)
+end
+
+if CFG.PERSIST_TRUST and CFG.AUTO_TRUST and type(env.__AutoGKTrust) == "number" then
+	CFG.CURVE_TRUST = math.clamp(env.__AutoGKTrust, 0.45, 1)
+end
+
+local UI_NAME = "AutoGK_SquareUI_v3"
+local TRACER_NAME = "AutoGKTracerGui"
+local function removeOldUI()
+	for _, name in ipairs({ UI_NAME, TRACER_NAME }) do
+		pcall(function()
+			if gethui then
+				local old = gethui():FindFirstChild(name)
+				if old then old:Destroy() end
+			end
+		end)
+		pcall(function()
+			local old = CoreGui:FindFirstChild(name)
+			if old then old:Destroy() end
+		end)
+		pcall(function()
+			local pg = player:FindFirstChild("PlayerGui")
+			if pg then
+				local old = pg:FindFirstChild(name)
+				if old then old:Destroy() end
+			end
+		end)
+	end
+end
+removeOldUI()
+
+local function mountGui(gui)
+	if gethui then
+		local ok, hui = pcall(gethui)
+		if ok and typeof(hui) == "Instance" then
+			local mounted = pcall(function()
+				gui.Parent = hui
+			end)
+			if mounted and gui.Parent == hui then
+				return true
+			end
+		end
+	end
+
+	local okCore = pcall(function()
+		gui.Parent = CoreGui
+	end)
+	if okCore and gui.Parent == CoreGui then
+		return true
+	end
+
+	local pg = player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 10)
+	if pg then
+		local okPg = pcall(function()
+			gui.Parent = pg
+		end)
+		if okPg and gui.Parent == pg then
+			return true
+		end
+	end
+
+	warn("[AutoGK] Khong the gan UI vao gethui / CoreGui / PlayerGui")
+	return false
+end
+
+local enabled = CFG.START_ENABLED
+local connections = {}
+local diveEnabled = true
+local leadExtra = CFG.LEAD_EXTRA
+
+-- Trang thai Dive
+local lastDiveTime = 0
+local noChaseUntil = 0
+local diveMoveDir = nil
+local diveMoveUntil = 0
+
+-- Trang thai chong ket
+local lastFlatLook = Vector3.new(0, 0, -1)
+local safeCF = nil
+local safeCharacter = nil
+local lastSafeTime = -math.huge
+local stuckSince = nil
+local lastRecover = -math.huge
+
+-- Di chuyen bang Humanoid & xoay mat
+local pendingMove = nil
+local pendingFace = nil
+local autoRotateOwned = false
+local moveDriving = false
+local pendingJump = false
+local lastJumpTime = -math.huge
+
+-- Trang thai theo doi bong
+local trackedBall = nil
+local lastBallPos = nil
+local smoothedVel = Vector3.zero
+local fastLatched = false
+
+local statusLabel = nil
+local lastDbgTag, lastDbgT = nil, -math.huge
+local function dbg(tag)
+	if statusLabel and tag ~= lastDbgTag then
+		statusLabel.Text = tag
+	end
+	if not CFG.DEBUG then
+		lastDbgTag = tag
+		return
+	end
+	local t = os.clock()
+	if tag ~= lastDbgTag or t - lastDbgT > 0.5 then
+		lastDbgTag, lastDbgT = tag, t
+		print("[AutoGK] " .. tag)
+	end
+end
+
+------------------------------------------------------------------
+-- TAO GIAO DIEN (UI VUONG NHO BO GOC + VIEN XAM TRANG CHAY)
+------------------------------------------------------------------
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = UI_NAME
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 999999
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local outerFrame = Instance.new("Frame")
+outerFrame.Name = "OuterBorder"
+outerFrame.Size = UDim2.new(0, 86, 0, 102)
+outerFrame.Position = UDim2.new(0.5, -43, 0.14, 0)
+outerFrame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+outerFrame.BorderSizePixel = 0
+outerFrame.Active = true
+outerFrame.Parent = screenGui
+
+local outerCorner = Instance.new("UICorner")
+outerCorner.CornerRadius = UDim.new(0, 12)
+outerCorner.Parent = outerFrame
+
+local borderGradient = Instance.new("UIGradient")
+borderGradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 255, 255)),
+	ColorSequenceKeypoint.new(0.35, Color3.fromRGB(165, 165, 170)),
+	ColorSequenceKeypoint.new(0.7, Color3.fromRGB(75, 75, 80)),
+	ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 255, 255)),
+})
+borderGradient.Parent = outerFrame
+
+local bgImage = Instance.new("ImageLabel")
+bgImage.Name = "BackgroundImage"
+bgImage.Size = UDim2.new(1, -4, 1, -4)
+bgImage.Position = UDim2.new(0, 2, 0, 2)
+bgImage.BackgroundColor3 = Color3.fromRGB(25, 25, 28)
+bgImage.BorderSizePixel = 0
+bgImage.Image = "rbxassetid://91396402231456"
+bgImage.ScaleType = Enum.ScaleType.Crop
+bgImage.Parent = outerFrame
+
+local innerCorner = Instance.new("UICorner")
+innerCorner.CornerRadius = UDim.new(0, 10)
+innerCorner.Parent = bgImage
+
+local darkOverlay = Instance.new("Frame")
+darkOverlay.Name = "Overlay"
+darkOverlay.Size = UDim2.new(1, 0, 1, 0)
+darkOverlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+darkOverlay.BackgroundTransparency = 0.35
+darkOverlay.BorderSizePixel = 0
+darkOverlay.ZIndex = 1
+darkOverlay.Parent = bgImage
+
+local overlayCorner = Instance.new("UICorner")
+overlayCorner.CornerRadius = UDim.new(0, 10)
+overlayCorner.Parent = darkOverlay
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Name = "ToggleButton"
+toggleBtn.Size = UDim2.new(1, -4, 0, 54)
+toggleBtn.Position = UDim2.new(0, 2, 0, 2)
+toggleBtn.BackgroundTransparency = 1
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 11
+toggleBtn.TextWrapped = true
+toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleBtn.TextStrokeTransparency = 0.25
+toggleBtn.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+toggleBtn.ZIndex = 2
+toggleBtn.Parent = bgImage
+
+statusLabel = Instance.new("TextLabel")
+statusLabel.Name = "StatusLabel"
+statusLabel.Size = UDim2.new(1, -8, 0, 14)
+statusLabel.Position = UDim2.new(0, 4, 0, 56)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Font = Enum.Font.GothamMedium
+statusLabel.TextSize = 9
+statusLabel.TextColor3 = Color3.fromRGB(210, 210, 220)
+statusLabel.TextStrokeTransparency = 0.35
+statusLabel.Text = "IDLE"
+statusLabel.ZIndex = 2
+statusLabel.Parent = bgImage
+
+local diveBtn = Instance.new("TextButton")
+diveBtn.Name = "DiveButton"
+diveBtn.Size = UDim2.new(1, -8, 0, 20)
+diveBtn.Position = UDim2.new(0, 4, 0, 74)
+diveBtn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+diveBtn.BackgroundTransparency = 0.45
+diveBtn.BorderSizePixel = 0
+diveBtn.Font = Enum.Font.GothamBold
+diveBtn.TextSize = 10
+diveBtn.ZIndex = 2
+diveBtn.Parent = bgImage
+
+local diveCorner = Instance.new("UICorner")
+diveCorner.CornerRadius = UDim.new(0, 6)
+diveCorner.Parent = diveBtn
+
+local function updateUIState()
+	if enabled then
+		toggleBtn.Text = "Auto GK\n: ON"
+		toggleBtn.TextColor3 = Color3.fromRGB(130, 255, 160)
+		darkOverlay.BackgroundTransparency = 0.3
+	else
+		toggleBtn.Text = "Auto GK\n: OFF"
+		toggleBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
+		darkOverlay.BackgroundTransparency = 0.55
+		statusLabel.Text = "OFF"
+	end
+end
+
+local function updateQuickUI()
+	diveBtn.Text = diveEnabled and "Dive: ON" or "Dive: OFF"
+	diveBtn.TextColor3 = diveEnabled and Color3.fromRGB(130, 255, 160) or Color3.fromRGB(255, 120, 120)
+end
+
+updateUIState()
+updateQuickUI()
+mountGui(screenGui)
+
+table.insert(connections, diveBtn.MouseButton1Click:Connect(function()
+	diveEnabled = not diveEnabled
+	updateQuickUI()
+end))
+
+-- Keo tha (Draggable) + Phan biet click bat/tat
+local dragging = false
+local dragMoved = false
+local dragStart = nil
+local startPos = nil
+
+table.insert(connections, toggleBtn.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragMoved = false
+		dragStart = input.Position
+		startPos = outerFrame.Position
+	end
+end))
+
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		if delta.Magnitude > 4 then
+			dragMoved = true
+		end
+		outerFrame.Position = UDim2.new(
+			startPos.X.Scale,
+			startPos.X.Offset + delta.X,
+			startPos.Y.Scale,
+			startPos.Y.Offset + delta.Y
+		)
+	end
+end))
+
+table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if dragging then
+			dragging = false
+			if not dragMoved then
+				enabled = not enabled
+				if not enabled then
+					trackedBall = nil
+					lastBallPos = nil
+					pendingMove = nil
+					pendingFace = nil
+					pendingJump = false
+				end
+				updateUIState()
+			end
+		end
+	end
+end))
+
+local borderTween = nil
+if CFG.UI_ANIMATE then
+	borderTween = TweenService:Create(
+		borderGradient,
+		TweenInfo.new(360 / 140, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1),
+		{ Rotation = 360 }
+	)
+	borderTween:Play()
+end
+
+------------------------------------------------------------------
+-- Knit / remotes
+------------------------------------------------------------------
+local goalieController = nil
+pcall(function()
+	local Knit = require(ReplicatedStorage.Packages.Knit)
+	if Knit and Knit.GetController then
+		goalieController = Knit.GetController("GoalieController")
+	end
+end)
+
+local diveRemote = nil
+pcall(function()
+	diveRemote = ReplicatedStorage.Packages.Knit.Services.BallService.RE.Dive
+end)
+
+local goalieShootRemote = nil
+pcall(function()
+	goalieShootRemote = ReplicatedStorage.Packages.Knit.Services.BallService.RE.GoalieShoot
+end)
+
+------------------------------------------------------------------
+-- Tim bong (co cache) + cac cach tim du phong
+------------------------------------------------------------------
+local cachedModel = nil
+local cachedPart = nil
+local lastSearch = 0
+local lastFallbackSearch = -math.huge
+local ballHolder = nil
+
+local function resolvePart(model)
+	if not model then
+		return nil
+	end
+	if model == cachedModel and cachedPart and cachedPart.Parent then
+		return cachedPart
+	end
+	local part = nil
+	local hitbox = model:FindFirstChild("Hitbox", true)
+	if hitbox and hitbox:IsA("BasePart") then
+		part = hitbox
+	elseif model:IsA("BasePart") then
+		part = model
+	end
+	cachedModel = model
+	cachedPart = part
+	return part
+end
+
+local function findBallFallback()
+	local tier2, tier3 = nil, nil
+	for _, desc in ipairs(workspace:GetDescendants()) do
+		local isPart = desc:IsA("BasePart")
+		if (isPart or desc:IsA("Model")) and desc:FindFirstChild("Hitbox") and desc:FindFirstChild("BallAnims") then
+			return desc
+		end
+		if isPart then
+			if not tier2 and desc.Name == "Hitbox" then
+				if desc:FindFirstChild("WireframeHandleAdornment") or desc:FindFirstChild("Trail")
+					or (desc.Parent and desc.Parent:FindFirstChild("BallAnims")) then
+					tier2 = (desc.Parent and desc.Parent:IsA("BasePart")) and desc.Parent or desc
+				end
+			end
+			if not tier3 and string.find(string.lower(desc.Name), "ball") then
+				tier3 = desc
+			end
+		end
+	end
+	return tier2 or tier3
+end
+
+local function getBallTarget()
+	if not ballHolder or not ballHolder.Parent then
+		ballHolder = ReplicatedStorage:FindFirstChild("Football")
+	end
+	local model = nil
+	if ballHolder and ballHolder:IsA("ObjectValue") then
+		local value = ballHolder.Value
+		if value and value:IsDescendantOf(workspace) then
+			model = value
+		end
+	end
+	if not model then
+		local now = os.clock()
+		if cachedModel and cachedModel:IsDescendantOf(workspace) then
+			model = cachedModel
+		elseif now - lastSearch > CFG.BALL_SEARCH_INTERVAL then
+			lastSearch = now
+			model = workspace:FindFirstChild("Football", true)
+			if not model and now - lastFallbackSearch > CFG.BALL_FALLBACK_INTERVAL then
+				lastFallbackSearch = now
+				model = findBallFallback()
+			end
+		end
+	end
+	return resolvePart(model)
+end
+
+------------------------------------------------------------------
+-- Toan hoc thuan (khoi nay duoc trich ra kiem tra rieng, khong dung kieu Roblox)
+------------------------------------------------------------------
+-- >>> PURE-MATH BEGIN
+local function clampNum(x, lo, hi)
+	if x < lo then
+		return lo
+	elseif x > hi then
+		return hi
+	end
+	return x
+end
+
+local function modelPoint(M, t)
+	local x, z
+	local om = M.om
+	if om > 1e-4 or om < -1e-4 then
+		local s = math.sin(om * t)
+		local c = math.cos(om * t)
+		local inv = 1 / om
+		x = M.bx + (M.vx * s - M.vz * (1 - c)) * inv
+		z = M.bz + (M.vx * (1 - c) + M.vz * s) * inv
+	else
+		x = M.bx + M.vx * t + 0.5 * M.ax * t * t
+		z = M.bz + M.vz * t + 0.5 * M.az * t * t
+	end
+	local y = M.by + M.vy * t + 0.5 * M.ay * t * t
+	if y < M.minY then
+		y = M.minY
+	end
+	return x, y, z
+end
+
+local function distSq(M, t, rx, ry, rz)
+	local x, y, z = modelPoint(M, t)
+	local dx, dy, dz = x - rx, y - ry, z - rz
+	return dx * dx + dy * dy + dz * dz
+end
+
+local function closestApproachM(rx, ry, rz, M, tMin, horizon, stepT)
+	local coarseT = tMin
+	local coarseD2 = math.huge
+	local t = tMin
+	while t <= horizon do
+		local d2 = distSq(M, t, rx, ry, rz)
+		if d2 < coarseD2 then
+			coarseD2 = d2
+			coarseT = t
+		end
+		t = t + stepT
+	end
+
+	local lo = math.max(tMin, coarseT - stepT)
+	local hi = math.min(horizon, coarseT + stepT)
+	for _ = 1, 10 do
+		local third = (hi - lo) / 3
+		local m1 = lo + third
+		local m2 = hi - third
+		if distSq(M, m1, rx, ry, rz) < distSq(M, m2, rx, ry, rz) then
+			hi = m2
+		else
+			lo = m1
+		end
+	end
+
+	local bestT = (lo + hi) / 2
+	local bestD2 = distSq(M, bestT, rx, ry, rz)
+	if bestD2 > coarseD2 then
+		bestT = coarseT
+		bestD2 = coarseD2
+	end
+	local bx, by, bz = modelPoint(M, bestT)
+	return bx, by, bz, bestT, math.sqrt(bestD2)
+end
+
+local function timeToEnterRadiusM(rx, ry, rz, M, radius, horizon, stepT)
+	local r2 = radius * radius
+	local t = 0
+	while t <= horizon do
+		if distSq(M, t, rx, ry, rz) <= r2 then
+			return t
+		end
+		t = t + stepT
+	end
+	return nil
+end
+
+local function pickReachablePointM(M, rx, ry, rz, speed, tMin, horizon, stepT, slack, startDelay, maxCatchY)
+	if speed < 1e-3 then
+		speed = 1e-3
+	end
+	local fx, fy, fz = modelPoint(M, tMin)
+	local fT, fMargin = tMin, -math.huge
+	local bx, by, bz, bT, bD2, bM = nil, nil, nil, tMin, math.huge, 0
+	local cx, cy, cz, cT, cD2, cM = nil, nil, nil, tMin, math.huge, 0
+	local t = tMin
+	while t <= horizon do
+		local x, y, z = modelPoint(M, t)
+		local dx, dz = x - rx, z - rz
+		local margin = (t + slack) - (math.sqrt(dx * dx + dz * dz) / speed + startDelay)
+		if margin >= 0 then
+			local dy = y - ry
+			local d2 = dx * dx + dy * dy + dz * dz
+			if d2 < bD2 then
+				bx, by, bz, bT, bD2, bM = x, y, z, t, d2, margin
+			end
+			if maxCatchY and y <= maxCatchY and d2 < cD2 then
+				cx, cy, cz, cT, cD2, cM = x, y, z, t, d2, margin
+			end
+		end
+		if margin > fMargin then
+			fx, fy, fz, fT, fMargin = x, y, z, t, margin
+		end
+		t = t + stepT
+	end
+	if cx then
+		return cx, cy, cz, cT, true, cM
+	end
+	if bx then
+		return bx, by, bz, bT, true, bM
+	end
+	return fx, fy, fz, fT, false, fMargin
+end
+
+local function classifyPassM(M, rx, ry, rz, vx, vz, tMin, horizon, stepT, sideMin)
+	local px, py, pz, tp, dp = closestApproachM(rx, ry, rz, M, tMin, horizon, stepT)
+	local hl = math.sqrt(vx * vx + vz * vz)
+	if hl < 1e-3 then
+		return 0, 0, px, py, pz, tp, dp
+	end
+	local bx, bz = vx / hl, vz / hl
+	local lat = (px - rx) * bz + (pz - rz) * (-bx)
+	local side = 0
+	if lat >= sideMin then
+		side = 1
+	elseif lat <= -sideMin then
+		side = -1
+	end
+	return side, lat, px, py, pz, tp, dp
+end
+
+local function slabClip(p0, d, lo, hi, tmin, tmax)
+	if d > -1e-9 and d < 1e-9 then
+		if p0 < lo or p0 > hi then
+			return nil
+		end
+		return tmin, tmax
+	end
+	local inv = 1 / d
+	local ta, tb = (lo - p0) * inv, (hi - p0) * inv
+	if ta > tb then
+		ta, tb = tb, ta
+	end
+	if ta > tmin then
+		tmin = ta
+	end
+	if tb < tmax then
+		tmax = tb
+	end
+	if tmin > tmax then
+		return nil
+	end
+	return tmin, tmax
+end
+
+local function segmentBoxEntry(x0, y0, z0, x1, y1, z1, minX, minY, minZ, maxX, maxY, maxZ)
+	local tmin, tmax = 0, 1
+	tmin, tmax = slabClip(x0, x1 - x0, minX, maxX, tmin, tmax)
+	if not tmin then
+		return nil
+	end
+	tmin, tmax = slabClip(y0, y1 - y0, minY, maxY, tmin, tmax)
+	if not tmin then
+		return nil
+	end
+	tmin, tmax = slabClip(z0, z1 - z0, minZ, maxZ, tmin, tmax)
+	if not tmin then
+		return nil
+	end
+	return tmin
+end
+
+local function firstEntryBoxM(M, minX, minY, minZ, maxX, maxY, maxZ, tMin, horizon, stepT)
+	local px, py, pz = modelPoint(M, tMin)
+	local t = tMin
+	while t < horizon do
+		local t1 = t + stepT
+		if t1 > horizon then
+			t1 = horizon
+		end
+		local qx, qy, qz = modelPoint(M, t1)
+		local s = segmentBoxEntry(px, py, pz, qx, qy, qz, minX, minY, minZ, maxX, maxY, maxZ)
+		if s then
+			local te = t + s * (t1 - t)
+			local ex, ey, ez = modelPoint(M, te)
+			return te, ex, ey, ez
+		end
+		px, py, pz = qx, qy, qz
+		t = t1
+	end
+	return nil
+end
+
+local function jumpHeightM(useJumpPower, jumpPower, jumpHeight, g)
+	if useJumpPower then
+		return jumpPower * jumpPower / (2 * g)
+	end
+	return jumpHeight
+end
+
+local function jumpApexTimeM(useJumpPower, jumpPower, jumpHeight, g)
+	local v0
+	if useJumpPower then
+		v0 = jumpPower
+	else
+		v0 = math.sqrt(2 * g * jumpHeight)
+	end
+	return v0 / g
+end
+
+local function shouldDiveM(a)
+	if not a.enabled or not a.cooldownOk or not a.threatened then
+		return false, "off"
+	end
+	if a.ballDist <= a.closeNoDive then
+		return false, "close"
+	end
+	local trigger = (a.tHit ~= nil and a.tHit <= a.diveLead)
+		or (a.goalState == 1 and a.cdp <= a.maxReach and a.ctp <= a.diveLead)
+	if not trigger then
+		return false, "early"
+	end
+	if a.skipPass > 0 and a.cdp <= a.skipPass then
+		return false, "body"
+	end
+	if a.high and a.side == 0 and not a.diveOnCenterHigh then
+		return false, "high_center"
+	end
+	local angled = a.forceAngled and math.abs(a.lat or 0) >= (a.sideMin or 2.0)
+	if a.onlyWhenNeeded and a.margin >= a.walkMargin and not angled then
+		return false, "walk_ok"
+	end
+	return true, "dive"
+end
+
+local function moveCommandM(st, px, pz, tp, reachable, rx, rz, walk, cover, coverNear, startHyst, tau, snapDist, stale, brakeTime, dt, now, epochChanged)
+	local ddx, ddz = px - st.x, pz - st.z
+	if epochChanged or now - st.at > stale or ddx * ddx + ddz * ddz > snapDist * snapDist then
+		st.x, st.z = px, pz
+	else
+		if tau < 1e-3 then
+			tau = 1e-3
+		end
+		local a = 1 - math.exp(-dt / tau)
+		st.x = st.x + ddx * a
+		st.z = st.z + ddz * a
+	end
+	st.at = now
+	local dx, dz = st.x - rx, st.z - rz
+	local dh = math.sqrt(dx * dx + dz * dz)
+	local c = coverNear + (cover - coverNear) * clampNum((tp - 0.06) / 0.3, 0, 1)
+	local limit = st.moving and c or (c + startHyst)
+	if dh <= limit or dh < 1e-3 then
+		st.moving = false
+		return 0, 0, 0, 0
+	end
+	st.moving = true
+	if walk < 1e-3 then
+		walk = 1e-3
+	end
+	local mag = clampNum(dh / (walk * brakeTime), 0.25, 1)
+	return dx / dh, dz / dh, mag, reachable and 1 or 2
+end
+
+local CURVE_CAP = 32
+local curveBuf = { n = 0, head = 1, rawPrev = nil, phiAcc = 0, epoch = 0 }
+for i = 1, CURVE_CAP do
+	curveBuf[i] = { t = 0, px = 0, py = 0, pz = 0, vx = 0, vy = 0, vz = 0, phi = nil }
+end
+
+local function curveReset()
+	curveBuf.epoch = curveBuf.epoch + 1
+	curveBuf.n = 0
+	curveBuf.head = 1
+	curveBuf.rawPrev = nil
+	curveBuf.phiAcc = 0
+end
+
+local function slotAt(i)
+	return curveBuf[(curveBuf.head + i - 2) % CURVE_CAP + 1]
+end
+
+local function curvePop()
+	curveBuf.head = curveBuf.head % CURVE_CAP + 1
+	curveBuf.n = curveBuf.n - 1
+end
+
+local function curvePush(t, px, py, pz, vx, vy, vz)
+	local B = curveBuf
+	if B.n > 0 then
+		local last = slotAt(B.n)
+		local dt = t - last.t
+		if dt > 0.5 or dt < 0 then
+			curveReset()
+		elseif px == last.px and py == last.py and pz == last.pz
+			and vx == last.vx and vy == last.vy and vz == last.vz then
+			return
+		else
+			local dvx, dvy, dvz = vx - last.vx, vy - last.vy, vz - last.vz
+			local dv = math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz)
+			local ex = px - (last.px + 0.5 * (last.vx + vx) * dt)
+			local ey = py - (last.py + 0.5 * (last.vy + vy) * dt)
+			local ez = pz - (last.pz + 0.5 * (last.vz + vz) * dt)
+			local ep = math.sqrt(ex * ex + ey * ey + ez * ez)
+			if dv > CFG.CURVE_BREAK_DV + CFG.CURVE_BREAK_DV_RATE * dt or ep > CFG.CURVE_BREAK_POS then
+				curveReset()
+			end
+		end
+	end
+
+	while B.n > 0 and t - slotAt(1).t > CFG.CURVE_WINDOW do
+		curvePop()
+	end
+	if B.n >= CURVE_CAP then
+		curvePop()
+	end
+
+	local idx = (B.head + B.n - 1) % CURVE_CAP + 1
+	B.n = B.n + 1
+	local s = B[idx]
+	s.t, s.px, s.py, s.pz, s.vx, s.vy, s.vz = t, px, py, pz, vx, vy, vz
+
+	local hv = math.sqrt(vx * vx + vz * vz)
+	if hv >= CFG.CURVE_MIN_HSPEED then
+		local raw = math.atan2(vz, vx)
+		if B.rawPrev then
+			local d = raw - B.rawPrev
+			while d > math.pi do
+				d = d - 2 * math.pi
+			end
+			while d < -math.pi do
+				d = d + 2 * math.pi
+			end
+			B.phiAcc = B.phiAcc + d
+		else
+			B.phiAcc = raw
+		end
+		B.rawPrev = raw
+		s.phi = B.phiAcc
+	else
+		s.phi = nil
+	end
+end
+
+local function slopeOf(field)
+	local n = curveBuf.n
+	local sumT, sumY, c = 0, 0, 0
+	for i = 1, n do
+		local s = slotAt(i)
+		local y = s[field]
+		if y then
+			sumT = sumT + s.t
+			sumY = sumY + y
+			c = c + 1
+		end
+	end
+	if c < 2 then
+		return nil
+	end
+	local tm, ym = sumT / c, sumY / c
+	local num, den = 0, 0
+	for i = 1, n do
+		local s = slotAt(i)
+		local y = s[field]
+		if y then
+			local dt = s.t - tm
+			num = num + dt * (y - ym)
+			den = den + dt * dt
+		end
+	end
+	if den < 1e-9 then
+		return nil
+	end
+	return num / den
+end
+
+local fitScratch = { bx = 0, by = 0, bz = 0, vx = 0, vy = 0, vz = 0, ax = 0, az = 0, ay = 0, om = 0, minY = 0 }
+
+local function candidateError(first, n, ax, az, ay, om, minY)
+	local E = fitScratch
+	E.bx, E.by, E.bz = first.px, first.py, first.pz
+	E.vx, E.vy, E.vz = first.vx, first.vy, first.vz
+	E.ax, E.az, E.ay, E.om, E.minY = ax, az, ay, om, minY
+	local sum = 0
+	for i = 2, n do
+		local s = slotAt(i)
+		local x, y, z = modelPoint(E, s.t - first.t)
+		local dx, dy, dz = s.px - x, s.py - y, s.pz - z
+		sum = sum + dx * dx + dy * dy + dz * dz
+	end
+	return math.sqrt(sum / (n - 1))
+end
+
+local fit = { kind = "none", ax = 0, az = 0, ay = 0, om = 0, err0 = 0, err = 0, n = 0 }
+
+local function fitCurve(gravityY, minY)
+	local B = curveBuf
+	local n = B.n
+	fit.kind, fit.ax, fit.az, fit.ay, fit.om, fit.err0, fit.err, fit.n = "none", 0, 0, gravityY, 0, 0, 0, n
+
+	local mode = CFG.CURVE_MODEL
+	if mode == "off" or n < CFG.CURVE_MIN_SAMPLES then
+		return fit
+	end
+	local first, last = slotAt(1), slotAt(n)
+	if last.t - first.t < CFG.CURVE_MIN_SPAN then
+		return fit
+	end
+
+	local ax = slopeOf("vx") or 0
+	local az = slopeOf("vz") or 0
+	local ah = math.sqrt(ax * ax + az * az)
+	if ah > CFG.CURVE_MAX_ACCEL then
+		local k = CFG.CURVE_MAX_ACCEL / ah
+		ax, az = ax * k, az * k
+	end
+
+	local ay = gravityY
+	if CFG.CURVE_USE_VERTICAL then
+		local airborne = true
+		for i = 1, n do
+			if slotAt(i).py < minY + 0.3 then
+				airborne = false
+				break
+			end
+		end
+		if airborne then
+			local sy = slopeOf("vy")
+			if sy then
+				ay = gravityY + clampNum(sy - gravityY, -CFG.CURVE_MAX_ACCEL_Y, CFG.CURVE_MAX_ACCEL_Y)
+			end
+		end
+	end
+
+	local om = slopeOf("phi")
+	if om then
+		om = clampNum(om, -CFG.CURVE_MAX_TURN, CFG.CURVE_MAX_TURN)
+	end
+
+	local err0 = candidateError(first, n, 0, 0, gravityY, 0, minY)
+	local errA = candidateError(first, n, ax, az, ay, 0, minY)
+	local errT = om and candidateError(first, n, 0, 0, ay, om, minY) or math.huge
+	fit.err0 = err0
+
+	local kind = "none"
+	if mode == "accel" then
+		kind = "accel"
+	elseif mode == "turn" then
+		kind = om and "turn" or "none"
+	else
+		local bestKind, bestErr = "accel", errA
+		if errT < bestErr then
+			bestKind, bestErr = "turn", errT
+		end
+		if err0 > CFG.CURVE_MIN_ERR and bestErr < err0 * CFG.CURVE_ACCEPT_RATIO then
+			kind = bestKind
+		end
+	end
+
+	local trust = clampNum(CFG.CURVE_TRUST, 0, 1)
+	if kind == "accel" then
+		fit.kind, fit.ax, fit.az, fit.om, fit.err = "accel", ax * trust, az * trust, 0, errA
+		fit.ay = gravityY + (ay - gravityY) * trust
+	elseif kind == "turn" then
+		fit.kind, fit.ax, fit.az, fit.om, fit.err = "turn", 0, 0, om * trust, errT
+		fit.ay = gravityY + (ay - gravityY) * trust
+	else
+		fit.err = err0
+	end
+	return fit
+end
+
+local REC_CAP = 48
+local rec = {
+	head = 1, n = 0, lastAdd = -math.huge,
+	bNum = 0, bDen = 0, bN = 0, sStar = 0,
+}
+for i = 1, REC_CAP do
+	rec[i] = {
+		t0 = 0, epoch = 0, kind = "none", g = 0,
+		bx = 0, by = 0, bz = 0, vx = 0, vy = 0, vz = 0, ax = 0, az = 0, ay = 0, om = 0, minY = 0,
+	}
+end
+local recFit = { bx = 0, by = 0, bz = 0, vx = 0, vy = 0, vz = 0, ax = 0, az = 0, ay = 0, om = 0, minY = 0 }
+local recPlain = { bx = 0, by = 0, bz = 0, vx = 0, vy = 0, vz = 0, ax = 0, az = 0, ay = 0, om = 0, minY = 0 }
+
+local function recReset()
+	rec.head = 1
+	rec.n = 0
+end
+
+local function recAdd(now, epoch, Mm, kind, gravityY)
+	if now - rec.lastAdd < CFG.REC_INTERVAL then
+		return
+	end
+	rec.lastAdd = now
+	if rec.n >= REC_CAP then
+		rec.head = rec.head % REC_CAP + 1
+		rec.n = rec.n - 1
+	end
+	local e = rec[(rec.head + rec.n - 1) % REC_CAP + 1]
+	rec.n = rec.n + 1
+	e.t0, e.epoch, e.kind, e.g = now, epoch, kind, gravityY
+	e.bx, e.by, e.bz, e.vx, e.vy, e.vz = Mm.bx, Mm.by, Mm.bz, Mm.vx, Mm.vy, Mm.vz
+	e.ax, e.az, e.ay, e.om, e.minY = Mm.ax, Mm.az, Mm.ay, Mm.om, Mm.minY
+end
+
+local function recResolve(now, epoch, bx, by, bz)
+	while rec.n > 0 do
+		local e = rec[rec.head]
+		local elapsed = now - e.t0
+		if elapsed < CFG.REC_TAU then
+			break
+		end
+		rec.head = rec.head % REC_CAP + 1
+		rec.n = rec.n - 1
+		if e.epoch == epoch and elapsed <= CFG.REC_TAU + 0.15 then
+			local F, P = recFit, recPlain
+			F.bx, F.by, F.bz, F.vx, F.vy, F.vz = e.bx, e.by, e.bz, e.vx, e.vy, e.vz
+			F.ax, F.az, F.ay, F.om, F.minY = e.ax, e.az, e.ay, e.om, e.minY
+			P.bx, P.by, P.bz, P.vx, P.vy, P.vz = e.bx, e.by, e.bz, e.vx, e.vy, e.vz
+			P.ax, P.az, P.ay, P.om, P.minY = 0, 0, e.g, 0, e.minY
+			local fx, fy, fz = modelPoint(F, elapsed)
+			local px, py, pz = modelPoint(P, elapsed)
+			if e.kind ~= "none" then
+				local dfx, dfy, dfz = fx - px, fy - py, fz - pz
+				local dpx, dpy, dpz = bx - px, by - py, bz - pz
+				rec.bNum = rec.bNum + dfx * dpx + dfy * dpy + dfz * dpz
+				rec.bDen = rec.bDen + dfx * dfx + dfy * dfy + dfz * dfz
+				rec.bN = rec.bN + 1
+				if rec.bN >= CFG.AUTO_TRUST_BATCH then
+					if rec.bDen > 1 then
+						local sStar = clampNum(rec.bNum / rec.bDen, 0, 1.5)
+						rec.sStar = sStar
+						if CFG.AUTO_TRUST then
+							CFG.CURVE_TRUST = clampNum(CFG.CURVE_TRUST * (1 + 0.5 * (sStar - 1)), 0.45, 1)
+						end
+					end
+					rec.bNum, rec.bDen, rec.bN = 0, 0, 0
+				end
+			end
+		end
+	end
+end
+-- <<< PURE-MATH END
+
+local M = { bx = 0, by = 0, bz = 0, vx = 0, vy = 0, vz = 0, ax = 0, az = 0, ay = 0, om = 0, minY = 0 }
+
+local function loadModel(ballPos, ballVel, gravityY, minY)
+	local f = fitCurve(gravityY, minY)
+	M.bx, M.by, M.bz = ballPos.X, ballPos.Y, ballPos.Z
+	M.vx, M.vy, M.vz = ballVel.X, ballVel.Y, ballVel.Z
+	M.ax, M.az, M.ay, M.om = f.ax, f.az, f.ay, f.om
+	M.minY = minY
+	return f
+end
+
+local cachedPing = 0.05
+local lastPingRead = -math.huge
+
+local function computeLeadTime(now)
+	if now - lastPingRead >= CFG.LEAD_RECHECK then
+		lastPingRead = now
+		local ok, ping = pcall(player.GetNetworkPing, player)
+		if ok and type(ping) == "number" then
+			cachedPing = ping
+		end
+	end
+	local lead = cachedPing * CFG.PING_LEAD_MULT + leadExtra
+	return math.clamp(lead, 0, math.min(0.4, CFG.HORIZON - CFG.SAMPLE_STEP))
+end
+
+local function updateBallVelocity(ball, dt)
+	local pos = ball.Position
+	if trackedBall ~= ball or not lastBallPos or dt <= 0 then
+		trackedBall = ball
+		lastBallPos = pos
+		smoothedVel = ball.AssemblyLinearVelocity
+		curveReset()
+		curvePush(os.clock(), pos.X, pos.Y, pos.Z, smoothedVel.X, smoothedVel.Y, smoothedVel.Z)
+		return smoothedVel
+	end
+	local assembly = ball.AssemblyLinearVelocity
+	if assembly.Magnitude > 1 then
+		smoothedVel = assembly
+	else
+		local measured = (pos - lastBallPos) / dt
+		if measured.Magnitude > 400 then
+			measured = Vector3.zero
+		end
+		smoothedVel = smoothedVel:Lerp(measured, 0.5)
+	end
+	lastBallPos = pos
+	curvePush(os.clock(), pos.X, pos.Y, pos.Z, smoothedVel.X, smoothedVel.Y, smoothedVel.Z)
+	return smoothedVel
+end
+
+local function uprightRotation(cf)
+	local look = cf.LookVector
+	local fx, fz = look.X, look.Z
+	if fx * fx + fz * fz > 0.09 then
+		lastFlatLook = Vector3.new(fx, 0, fz).Unit
+	end
+	return CFrame.lookAt(Vector3.zero, lastFlatLook)
+end
+
+------------------------------------------------------------------
+-- Auto GK helpers
+------------------------------------------------------------------
+local function getCharacterParts()
+	local character = player.Character
+	if not character then
+		return nil, nil, nil
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	return character, root, humanoid
+end
+
+local function restoreAutoRotate()
+	if autoRotateOwned then
+		autoRotateOwned = false
+		local _, _, hum = getCharacterParts()
+		if hum then
+			hum.AutoRotate = true
+		end
+	end
+end
+
+local valuesCache = {
+	character = nil,
+	folder = nil,
+	hasValues = false,
+	checkedAt = -math.huge,
+	hasBall = nil,
+}
+
+local function asBool(inst)
+	if inst and inst:IsA("BoolValue") then
+		return inst
+	end
+	return nil
+end
+
+local function getValues(character)
+	local c = valuesCache
+	local now = os.clock()
+	local missing = not c.hasBall
+	if c.character ~= character
+		or (c.folder and not c.folder.Parent)
+		or (missing and now - c.checkedAt > 0.5) then
+		c.character = character
+		c.checkedAt = now
+		local folder = character:FindFirstChild("Values")
+		c.folder = folder
+		c.hasValues = folder ~= nil
+		c.hasBall = folder and asBool(folder:FindFirstChild("HasBall")) or nil
+	end
+	return c
+end
+
+local function isGoalieContextValid(character)
+	if not CFG.AUTO_GK_ENABLED then
+		return false
+	end
+	local c = getValues(character)
+	if c.hasBall and c.hasBall.Value then
+		return false
+	end
+	return true
+end
+
+local function playerHasBall(character)
+	local hasBall = getValues(character).hasBall
+	return hasBall ~= nil and hasBall.Value
+end
+
+local hasBallCache = setmetatable({}, { __mode = "k" })
+
+local function getPlayerHasBall(char)
+	local v = hasBallCache[char]
+	if v and v.Parent then
+		return v
+	end
+	local values = char:FindFirstChild("Values")
+	v = values and asBool(values:FindFirstChild("HasBall")) or nil
+	hasBallCache[char] = v
+	return v
+end
+
+local function findBallCarrier(ball)
+	local myTeam = CFG.CARRIER_IGNORE_TEAM and player.Team or nil
+	for _, other in ipairs(Players:GetPlayers()) do
+		if other ~= player and not (myTeam and other.Team == myTeam) then
+			local char = other.Character
+			local cRoot = char and char:FindFirstChild("HumanoidRootPart")
+			if cRoot then
+				local hasBall = getPlayerHasBall(char)
+				if (hasBall and hasBall.Value) or (ball and ball:IsDescendantOf(char)) then
+					return cRoot, cRoot.Position
+				end
+			end
+		end
+	end
+	return nil, nil
+end
+
+local function tryDive()
+	local now = os.clock()
+	if now - lastDiveTime < CFG.DIVE_COOLDOWN then
+		return false
+	end
+	lastDiveTime = now
+
+	if goalieController and type(goalieController.Dive) == "function" then
+		pcall(function()
+			goalieController:Dive()
+		end)
+		return true
+	elseif diveRemote then
+		pcall(function()
+			diveRemote:FireServer()
+		end)
+		return true
+	end
+	return false
+end
+
+local function autoShootIfHolding(character, root)
+	if not (CFG.AUTO_GOALIE_SHOOT and goalieShootRemote and playerHasBall(character)) then
+		return false
+	end
+	local spawnPart = workspace:FindFirstChild("BallSpawn")
+	local dir
+	if spawnPart and spawnPart:IsA("BasePart") then
+		dir = (spawnPart.Position - root.Position).Unit + Vector3.new(0, 0.7, 0)
+	else
+		dir = (root.CFrame.LookVector + Vector3.new(0, 0.5, 0)).Unit
+	end
+	pcall(function()
+		goalieShootRemote:FireServer(230, nil, nil, dir)
+	end)
+	return true
+end
+
+------------------------------------------------------------------
+-- Mat dat / dinh khung thanh
+------------------------------------------------------------------
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.RespectCanCollide = true
+
+local goalTopY = nil
+local lastGoalSearch = -math.huge
+local goalsFolder = nil
+
+local function getGroundY(character, rootPos)
+	local filter = { character }
+	if cachedModel then
+		table.insert(filter, cachedModel)
+	end
+	if not (goalsFolder and goalsFolder.Parent) then
+		goalsFolder = workspace:FindFirstChild("Goals")
+	end
+	if goalsFolder then
+		table.insert(filter, goalsFolder)
+	end
+	for _ = 1, 3 do
+		rayParams.FilterDescendantsInstances = filter
+		local result = workspace:Raycast(rootPos, Vector3.new(0, -CFG.GROUND_RAY_LENGTH, 0), rayParams)
+		if not result then
+			return nil
+		end
+		local model = result.Instance:FindFirstAncestorOfClass("Model")
+		if model and model:FindFirstChildOfClass("Humanoid") then
+			table.insert(filter, model)
+		else
+			return result.Position.Y
+		end
+	end
+	return nil
+end
+
+local groundCache = { y = nil, t = -math.huge, x = 0, z = 0 }
+
+local function getGroundYCached(character, rootPos, now)
+	local g = groundCache
+	local dx = rootPos.X - g.x
+	local dz = rootPos.Z - g.z
+	if now - g.t < CFG.GROUND_RECHECK and dx * dx + dz * dz < 16 then
+		return g.y
+	end
+	g.t = now
+	g.x = rootPos.X
+	g.z = rootPos.Z
+	g.y = getGroundY(character, rootPos)
+	return g.y
+end
+
+local function updateGoalTop(now)
+	if goalTopY or now - lastGoalSearch < 2 then
+		return
+	end
+	lastGoalSearch = now
+	local goals = workspace:FindFirstChild("Goals")
+	if not goals then
+		return
+	end
+	local top = nil
+	for _, d in ipairs(goals:GetDescendants()) do
+		if d:IsA("BasePart") then
+			local y = d.Position.Y + d.Size.Y / 2
+			if not top or y > top then
+				top = y
+			end
+		end
+	end
+	goalTopY = top
+end
+
+local function computeHeightLimits(character, root, humanoid, rootPos, now)
+	local groundY = getGroundYCached(character, rootPos, now)
+	local stand = CFG.MIN_ROOT_HEIGHT
+	if humanoid then
+		stand = math.max(stand, humanoid.HipHeight + root.Size.Y / 2)
+	end
+
+	local minRootY
+	local ballMinY
+	if groundY then
+		minRootY = groundY + stand
+		ballMinY = groundY + CFG.BALL_HALF_HEIGHT
+	else
+		minRootY = rootPos.Y - CFG.MIN_Y_BELOW_ROOT
+		ballMinY = minRootY
+	end
+
+	local goalCeil = nil
+	if groundY and goalTopY and goalTopY > groundY + 3 and goalTopY < groundY + CFG.GOAL_HEIGHT_SANITY then
+		goalCeil = goalTopY
+	end
+
+	local maxRootY
+	if goalCeil then
+		maxRootY = goalCeil + CFG.GOAL_TOP_MARGIN
+	else
+		maxRootY = (groundY or rootPos.Y) + CFG.MAX_ROOT_HEIGHT
+	end
+	maxRootY = math.max(maxRootY, minRootY)
+
+	local ceilY = goalCeil or ((groundY or rootPos.Y) + CFG.MAX_ROOT_HEIGHT)
+	local placeMaxY = math.max(minRootY, ceilY - CFG.ROOT_BELOW_GOAL_TOP)
+	local roofY = math.max(ceilY - CFG.ROOF_INSET, minRootY + 2.5)
+
+	return groundY, minRootY, maxRootY, ballMinY, placeMaxY, roofY
+end
+
+local function getMaxCatchY(humanoid, root, rootPos, groundY)
+	if not humanoid then
+		return nil
+	end
+	local g = workspace.Gravity
+	local jumpH = jumpHeightM(humanoid.UseJumpPower, humanoid.JumpPower, humanoid.JumpHeight, g)
+	local standH = math.max(CFG.MIN_ROOT_HEIGHT, humanoid.HipHeight + root.Size.Y / 2)
+	local base = groundY or (rootPos.Y - standH)
+	return base + standH + jumpH + CFG.JUMP_ARM_REACH
+end
+
+------------------------------------------------------------------
+-- Phat hien ket tren noc khung thanh va tra ve cho dung gan nhat
+------------------------------------------------------------------
+local function recoverIfStuck(character, root, humanoid, now)
+	if safeCharacter ~= character then
+		safeCharacter = character
+		safeCF = nil
+		stuckSince = nil
+	end
+
+	updateGoalTop(now)
+	local rootPos = root.Position
+	local groundY, minRootY, _, _, _, roofY = computeHeightLimits(character, root, humanoid, rootPos, now)
+	if not groundY then
+		stuckSince = nil
+		return false
+	end
+
+	local upright = root.CFrame.UpVector.Y >= CFG.UPRIGHT_MIN_UP
+
+	if upright and now >= noChaseUntil and rootPos.Y <= minRootY + CFG.SAFE_MAX_ABOVE
+		and now - lastSafeTime >= 0.25 then
+		lastSafeTime = now
+		safeCF = CFrame.new(rootPos) * uprightRotation(root.CFrame)
+	end
+
+	if rootPos.Y <= roofY then
+		stuckSince = nil
+		return false
+	end
+
+	stuckSince = stuckSince or now
+	if now - stuckSince < CFG.STUCK_TIME or now - lastRecover < 1 then
+		return false
+	end
+
+	lastRecover = now
+	stuckSince = nil
+	noChaseUntil = now + 0.5
+	if safeCF then
+		root.CFrame = safeCF
+	else
+		root.CFrame = CFrame.new(rootPos) * uprightRotation(root.CFrame)
+	end
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	if humanoid then
+		pcall(function()
+			humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end)
+	end
+	return true
+end
+
+------------------------------------------------------------------
+-- [ESP] Tracer bong + diem chan du doan
+------------------------------------------------------------------
+local lastSeenBall = nil
+local lastPredictPoint = nil
+local lastPredictAt = -math.huge
+
+local Camera = workspace.CurrentCamera
+local tracerGui = Instance.new("ScreenGui")
+tracerGui.Name = TRACER_NAME
+tracerGui.IgnoreGuiInset = true
+tracerGui.ResetOnSpawn = false
+tracerGui.DisplayOrder = 999998
+
+local function makeTracerLine(color)
+	local line = Instance.new("Frame")
+	line.AnchorPoint = Vector2.new(0.5, 0.5)
+	line.BackgroundColor3 = color
+	line.BackgroundTransparency = 1 - CFG.TRACER_OPACITY
+	line.BorderSizePixel = 0
+	line.Visible = false
+	line.Parent = tracerGui
+	local dot = Instance.new("Frame")
+	dot.AnchorPoint = Vector2.new(0.5, 0.5)
+	dot.Size = UDim2.fromOffset(CFG.TRACER_DOT_RADIUS * 2, CFG.TRACER_DOT_RADIUS * 2)
+	dot.BackgroundColor3 = color
+	dot.BorderSizePixel = 0
+	dot.Visible = false
+	dot.Parent = tracerGui
+	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+	return line, dot
+end
+
+local ballLine, ballDot = makeTracerLine(CFG.TRACER_BALL_COLOR)
+local predictLine, predictDot = makeTracerLine(CFG.TRACER_PREDICT_COLOR)
+mountGui(tracerGui)
+
+local tracerShown = {}
+
+local function showTracer(line, dot, from, to)
+	local d = to - from
+	line.Size = UDim2.fromOffset(d.Magnitude, CFG.TRACER_THICKNESS)
+	line.Position = UDim2.fromOffset((from.X + to.X) / 2, (from.Y + to.Y) / 2)
+	line.Rotation = math.deg(math.atan2(d.Y, d.X))
+	dot.Position = UDim2.fromOffset(to.X, to.Y)
+	if not tracerShown[line] then
+		tracerShown[line] = true
+		line.Visible = true
+		dot.Visible = true
+	end
+end
+
+local function hideTracer(line, dot)
+	if tracerShown[line] then
+		tracerShown[line] = false
+		line.Visible = false
+		dot.Visible = false
+	end
+end
+
+local function projectPoint(worldPos)
+	if not Camera or not Camera.Parent then
+		Camera = workspace.CurrentCamera
+		return nil
+	end
+	local p = Camera:WorldToViewportPoint(worldPos)
+	if p.Z <= 0 then
+		return nil
+	end
+	return Vector2.new(p.X, p.Y)
+end
+
+local function updateTracer()
+	if not CFG.TRACER_ENABLED or not enabled then
+		hideTracer(ballLine, ballDot)
+		hideTracer(predictLine, predictDot)
+		return
+	end
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root then
+		hideTracer(ballLine, ballDot)
+		hideTracer(predictLine, predictDot)
+		return
+	end
+	local origin = projectPoint(root.Position)
+	if not origin then
+		hideTracer(ballLine, ballDot)
+		hideTracer(predictLine, predictDot)
+		return
+	end
+
+	if lastSeenBall then
+		local p = projectPoint(lastSeenBall)
+		if p then
+			showTracer(ballLine, ballDot, origin, p)
+		else
+			hideTracer(ballLine, ballDot)
+		end
+	else
+		hideTracer(ballLine, ballDot)
+	end
+
+	local now = os.clock()
+	if lastPredictPoint and now - lastPredictAt <= CFG.TRACER_PREDICT_MAXAGE then
+		local p = projectPoint(lastPredictPoint)
+		if p then
+			showTracer(predictLine, predictDot, origin, p)
+		else
+			hideTracer(predictLine, predictDot)
+		end
+	else
+		hideTracer(predictLine, predictDot)
+	end
+end
+
+------------------------------------------------------------------
+-- Khung thanh
+------------------------------------------------------------------
+local goalCache = { boxes = {}, at = -math.huge, checkAt = -math.huge, folder = nil, count = -1 }
+
+local function buildGoalBoxes(goals)
+	local boxes = {}
+	for _, child in ipairs(goals:GetChildren()) do
+		local minX, minY, minZ = math.huge, math.huge, math.huge
+		local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+		local n = 0
+		local function addPart(d)
+			if not d:IsA("BasePart") then
+				return
+			end
+			n = n + 1
+			local cf, h = d.CFrame, d.Size * 0.5
+			for sx = -1, 1, 2 do
+				for sy = -1, 1, 2 do
+					for sz = -1, 1, 2 do
+						local c = cf:PointToWorldSpace(Vector3.new(sx * h.X, sy * h.Y, sz * h.Z))
+						minX, maxX = math.min(minX, c.X), math.max(maxX, c.X)
+						minY, maxY = math.min(minY, c.Y), math.max(maxY, c.Y)
+						minZ, maxZ = math.min(minZ, c.Z), math.max(maxZ, c.Z)
+					end
+				end
+			end
+		end
+		addPart(child)
+		for _, d in ipairs(child:GetDescendants()) do
+			addPart(d)
+		end
+		local sx, sy, sz = maxX - minX, maxY - minY, maxZ - minZ
+		local ok = n > 0 and sy >= 3 and sy <= CFG.GOAL_HEIGHT_SANITY and math.max(sx, sz) <= CFG.GOAL_MAX_SPAN
+		if ok then
+			boxes[#boxes + 1] = { minX = minX, minY = minY, minZ = minZ, maxX = maxX, maxY = maxY, maxZ = maxZ }
+		end
+	end
+	return boxes
+end
+
+local function refreshGoalBoxes(now)
+	if now - goalCache.checkAt < CFG.GOAL_CHECK_INTERVAL then
+		return
+	end
+	goalCache.checkAt = now
+	local goals = workspace:FindFirstChild("Goals")
+	if not goals then
+		if #goalCache.boxes > 0 then
+			goalCache.boxes = {}
+		end
+		goalCache.folder = nil
+		goalCache.count = -1
+		return
+	end
+	local count = #goals:GetChildren()
+	if goals ~= goalCache.folder or count ~= goalCache.count or now - goalCache.at >= CFG.GOAL_REFRESH then
+		goalCache.folder = goals
+		goalCache.count = count
+		goalCache.at = now
+		goalCache.boxes = buildGoalBoxes(goals)
+	end
+end
+
+local function nearestGoal(rootPos, now)
+	refreshGoalBoxes(now)
+	local best, bestD = nil, CFG.GOAL_MAX_DIST
+	for _, b in ipairs(goalCache.boxes) do
+		local cx = math.clamp(rootPos.X, b.minX, b.maxX)
+		local cz = math.clamp(rootPos.Z, b.minZ, b.maxZ)
+		local dx, dz = rootPos.X - cx, rootPos.Z - cz
+		local d = math.sqrt(dx * dx + dz * dz)
+		if d < bestD then
+			best, bestD = b, d
+		end
+	end
+	return best
+end
+
+local function evalGoalThreat(rootPos, Mm, now)
+	local g = nearestGoal(rootPos, now)
+	if not g then
+		return 0, nil
+	end
+	local bx, by, bz = modelPoint(Mm, 0)
+	if bx >= g.minX and bx <= g.maxX and by >= g.minY and by <= g.maxY and bz >= g.minZ and bz <= g.maxZ then
+		return -1, nil
+	end
+	local m = CFG.GOAL_MARGIN
+	local tE = firstEntryBoxM(Mm, g.minX - m, g.minY - m, g.minZ - m, g.maxX + m, g.maxY + m, g.maxZ + m,
+		0, CFG.GOAL_HORIZON, CFG.SAMPLE_STEP)
+	if not tE then
+		return -1, nil
+	end
+	return 1, tE
+end
+
+------------------------------------------------------------------
+-- Vong lap chinh (Humanoid)
+------------------------------------------------------------------
+local planState = { x = 0, z = 0, at = -math.huge, moving = false }
+local lastPlanEpoch = -1
+
+local function applyMove(dt)
+	local _, root, humanoid = getCharacterParts()
+	if pendingJump then
+		pendingJump = false
+		if enabled and humanoid and humanoid.Health > 0 then
+			humanoid.Jump = true
+		end
+	end
+	if pendingMove and enabled and humanoid and humanoid.Health > 0 then
+		humanoid:Move(pendingMove, false)
+		moveDriving = true
+	elseif moveDriving then
+		moveDriving = false
+		if humanoid then
+			humanoid:Move(Vector3.zero, false)
+		end
+	end
+
+	local now = os.clock()
+	if CFG.FACE_BALL and pendingFace and enabled and root and humanoid and humanoid.Health > 0 and now >= noChaseUntil then
+		if not autoRotateOwned then
+			humanoid.AutoRotate = false
+			autoRotateOwned = true
+		end
+		local rp = root.Position
+		local flat = Vector3.new(pendingFace.X, rp.Y, pendingFace.Z)
+		if (flat - rp).Magnitude > 0.25 then
+			local targetCF = CFrame.lookAt(rp, flat)
+			local alpha = clampNum((dt or 1 / 60) * CFG.FACE_SMOOTH, 0, 1)
+			root.CFrame = root.CFrame:Lerp(targetCF, alpha)
+		end
+	elseif autoRotateOwned and now >= noChaseUntil then
+		restoreAutoRotate()
+	end
+
+	pcall(updateTracer)
+end
+
+local function stepInner(dt)
+	if not enabled then
+		return
+	end
+
+	local character, root, humanoid = getCharacterParts()
+	if not character or not root or not humanoid then
+		return
+	end
+
+	if humanoid.Health <= 0 then
+		dbg("DEAD")
+		return
+	end
+
+	if recoverIfStuck(character, root, humanoid, os.clock()) then
+		return
+	end
+
+	if autoShootIfHolding(character, root) then
+		return
+	end
+
+	local ball = getBallTarget()
+	if not ball then
+		trackedBall = nil
+		recReset()
+		lastSeenBall = nil
+		lastPredictPoint = nil
+		dbg("NO_BALL")
+		return
+	end
+
+	local now = os.clock()
+	local ballPos = ball.Position
+	lastSeenBall = ballPos
+	local ballVel = updateBallVelocity(ball, dt)
+	local ballSpeed = ballVel.Magnitude
+	local rootPos = root.Position
+	local ballDist = (ballPos - rootPos).Magnitude
+
+	if CFG.AUTO_TRUST then
+		recResolve(now, curveBuf.epoch, ballPos.X, ballPos.Y, ballPos.Z)
+	end
+
+	if playerHasBall(character) then
+		recReset()
+		lastPredictPoint = nil
+		dbg("HAS_BALL")
+		return
+	end
+
+	local gkOk = isGoalieContextValid(character)
+
+	if CFG.RUSH_CARRIER and gkOk and now >= noChaseUntil then
+		local carrierRoot, carrierPos = findBallCarrier(ball)
+		if carrierRoot then
+			local toCarrier = carrierPos - rootPos
+			local flatCarrier = Vector3.new(toCarrier.X, 0, toCarrier.Z)
+			local carrierDist = flatCarrier.Magnitude
+			if carrierDist <= CFG.CARRIER_RUSH_RANGE then
+				if diveEnabled and carrierDist <= CFG.CARRIER_DIVE_RANGE and now - lastDiveTime >= CFG.DIVE_COOLDOWN then
+					local lookPos = Vector3.new(carrierPos.X, rootPos.Y, carrierPos.Z)
+					if carrierDist > 0.5 then
+						root.CFrame = CFrame.lookAt(rootPos, lookPos)
+					end
+					if tryDive() then
+						noChaseUntil = now + CFG.DIVE_CHASE_PAUSE
+						if carrierDist > 1e-3 then
+							diveMoveDir = flatCarrier.Unit
+							diveMoveUntil = now + CFG.DIVE_MOVE_TIME
+						end
+						dbg("DIVE_CARRIER")
+						return
+					end
+				end
+				if carrierDist > 1e-3 then
+					pendingMove = flatCarrier.Unit
+					pendingFace = ballPos
+					lastPredictPoint = carrierPos
+					lastPredictAt = now
+					dbg("RUSH_CARRIER")
+					return
+				end
+			end
+		end
+	end
+
+	local reach = math.max(
+		CFG.MAX_DISTANCE_FAST,
+		CFG.DIVE_TRIGGER_RADIUS + ballSpeed * CFG.DIVE_LEAD_TIME
+			+ 0.5 * workspace.Gravity * CFG.DIVE_LEAD_TIME * CFG.DIVE_LEAD_TIME + 2
+	)
+	if ballDist > reach then
+		lastPredictPoint = nil
+		dbg("IDLE")
+		return
+	end
+
+	updateGoalTop(now)
+
+	local isFast = ballSpeed >= CFG.FAST_BALL_SPEED
+		or (fastLatched and ballSpeed >= CFG.FAST_BALL_SPEED * CFG.FAST_HYSTERESIS)
+	fastLatched = isFast
+	local gravityY = -workspace.Gravity * CFG.GRAVITY_SCALE
+	local lead = computeLeadTime(now)
+	local closeMode = ballDist <= CFG.CLOSE_RANGE
+
+	local groundY, _, maxRootY, ballMinY = computeHeightLimits(character, root, humanoid, rootPos, now)
+	local fitInfo = loadModel(ballPos, ballVel, gravityY, ballMinY)
+
+	if CFG.AUTO_TRUST and isFast and ballDist <= CFG.MAX_DISTANCE_FAST then
+		recAdd(now, curveBuf.epoch, M, fitInfo.kind, gravityY)
+	end
+
+	if now < noChaseUntil then
+		dbg("DIVE_PAUSE")
+		return
+	end
+
+	local range = isFast and CFG.MAX_DISTANCE_FAST or CFG.MAX_DISTANCE
+	if ballDist > range then
+		dbg("OUT_OF_RANGE")
+		return
+	end
+
+	if CFG.DIVE_CLOSE_ENABLED and gkOk and diveEnabled
+		and ballDist <= CFG.DIVE_CLOSE_RANGE and ballDist > CFG.CLOSE_NO_DIVE_RANGE
+		and now - lastDiveTime >= CFG.DIVE_COOLDOWN then
+		local flatVelC = Vector3.new(ballVel.X, 0, ballVel.Z)
+		local flatToMe = Vector3.new(rootPos.X - ballPos.X, 0, rootPos.Z - ballPos.Z)
+		local notMovingAway = (ballSpeed < CFG.DIVE_CLOSE_MIN_SPEED)
+			or (flatVelC.Magnitude > 1 and flatToMe.Magnitude > 0.1 and flatVelC.Unit:Dot(flatToMe.Unit) > -0.25)
+		if notMovingAway and ballSpeed >= CFG.DIVE_CLOSE_MIN_SPEED then
+			local tDive = clampNum(ballDist / math.max(ballSpeed, 30), 0.04, 0.22)
+			local ax, _, az = modelPoint(M, tDive)
+			local adx, adz = ax - rootPos.X, az - rootPos.Z
+			local flat = Vector3.new(ax, rootPos.Y, az)
+			if (flat - rootPos).Magnitude > 0.4 then
+				root.CFrame = CFrame.lookAt(rootPos, flat)
+			end
+			if tryDive() then
+				noChaseUntil = now + CFG.DIVE_CHASE_PAUSE
+				local alen = math.sqrt(adx * adx + adz * adz)
+				if alen > 1e-3 then
+					diveMoveDir = Vector3.new(adx / alen, 0, adz / alen)
+					diveMoveUntil = now + CFG.DIVE_MOVE_TIME
+				end
+				dbg("DIVE_13")
+				return
+			end
+		end
+	end
+
+	local qx, qy, qz, _, dMin =
+		closestApproachM(rootPos.X, rootPos.Y, rootPos.Z, M, lead, CFG.HORIZON, CFG.SAMPLE_STEP)
+	local point = Vector3.new(qx, qy, qz)
+	lastPredictPoint = point
+	lastPredictAt = now
+
+	local goalState, tGoal = 0, nil
+	if CFG.GOAL_AWARE then
+		goalState, tGoal = evalGoalThreat(rootPos, M, now)
+	end
+
+	if CFG.IGNORE_OVER_BAR and goalState ~= 1 and point.Y > maxRootY + CFG.OVER_BAR_SLACK then
+		dbg("OVER_BAR")
+		return
+	end
+
+	local approaching = Vector3.new(ballVel.X, 0, ballVel.Z):Dot(Vector3.new(rootPos.X - ballPos.X, 0, rootPos.Z - ballPos.Z)) > 0
+	if goalState == -1 or (goalState == 0 and ((not approaching and not closeMode) or dMin > CFG.THREAT_RADIUS)) then
+		if CFG.GUARD_ENABLED and gkOk then
+			local g = nearestGoal(rootPos, now)
+			if g then
+				local gx = (g.minX + g.maxX) * 0.5
+				local gz = (g.minZ + g.maxZ) * 0.5
+				local bdx, bdz = ballPos.X - gx, ballPos.Z - gz
+				local bdist = math.sqrt(bdx * bdx + bdz * bdz)
+				if bdist > 1e-3 and bdist <= CFG.GUARD_RANGE then
+					local tx = gx + (bdx / bdist) * math.min(CFG.GUARD_DEPTH, bdist * 0.5)
+					local tz = gz + (bdz / bdist) * math.min(CFG.GUARD_DEPTH, bdist * 0.5)
+					local mx, mz, mag, st = moveCommandM(planState, tx, tz, 0.4, true, rootPos.X, rootPos.Z,
+						humanoid.WalkSpeed, CFG.MOVE_COVER_RADIUS, CFG.MOVE_COVER_NEAR, CFG.MOVE_START_HYST,
+						CFG.PLAN_TAU, CFG.PLAN_SNAP_DIST, CFG.PLAN_STALE, CFG.MOVE_BRAKE_TIME, dt, now, false)
+					pendingFace = ballPos
+					if st ~= 0 then
+						pendingMove = Vector3.new(mx, 0, mz) * mag
+						lastPredictPoint = Vector3.new(tx, rootPos.Y, tz)
+						lastPredictAt = now
+						dbg("GUARD")
+						return
+					end
+				end
+			end
+		end
+		dbg(goalState == -1 and "OFF_TARGET" or (not approaching and "MOVING_AWAY" or "NOT_A_THREAT"))
+		return
+	end
+
+	if CFG.CHASE_ONLY_WHEN_GK and not gkOk then
+		return
+	end
+
+	local walk = humanoid.WalkSpeed
+	if walk <= 0 then
+		dbg("NO_WALK")
+		return
+	end
+
+	pendingFace = ballPos
+	local horizon = CFG.HORIZON
+	if tGoal then
+		horizon = math.max(lead + CFG.SAMPLE_STEP, math.min(horizon, tGoal - 0.03))
+	end
+	local maxCatchY = getMaxCatchY(humanoid, root, rootPos, groundY)
+	local px, py, pz, tp, reachable, margin = pickReachablePointM(M, rootPos.X, rootPos.Y, rootPos.Z, walk, lead,
+		horizon, CFG.SAMPLE_STEP, CFG.MOVE_REACH_SLACK, CFG.MOVE_START_DELAY, maxCatchY)
+	lastPredictPoint = Vector3.new(px, py, pz)
+	lastPredictAt = now
+
+	local standH = math.max(CFG.MIN_ROOT_HEIGHT, humanoid.HipHeight + root.Size.Y / 2)
+	local base = groundY or (rootPos.Y - standH)
+
+	if gkOk then
+		local flatVel = Vector3.new(ballVel.X, 0, ballVel.Z)
+		local flatToPlayer = Vector3.new(rootPos.X - ballPos.X, 0, rootPos.Z - ballPos.Z)
+		local movingToward = false
+		if flatVel.Magnitude > 5 and flatToPlayer.Magnitude > 0.01 then
+			movingToward = flatVel.Unit:Dot(flatToPlayer.Unit) > 0.15
+		end
+		local threatened = goalState == 1 or movingToward
+
+		if threatened then
+			local above = py - base
+			local jumpMax = maxCatchY - base
+			local jumpLead = CFG.JUMP_LEAD_TIME
+			if CFG.JUMP_LEAD_AUTO then
+				jumpLead = clampNum(jumpApexTimeM(humanoid.UseJumpPower, humanoid.JumpPower, humanoid.JumpHeight,
+					workspace.Gravity) + CFG.JUMP_APEX_PAD, 0.12, 0.6)
+			end
+			local fastEnough = (not CFG.JUMP_ONLY_FAST and ballSpeed >= CFG.JUMP_MIN_BALL_SPEED) or isFast
+			if above >= CFG.JUMP_MIN_HEIGHT and above <= jumpMax + CFG.JUMP_MAX_ABOVE_SLACK and fastEnough
+				and tp <= jumpLead and now - lastJumpTime >= CFG.JUMP_COOLDOWN
+				and humanoid.FloorMaterial ~= Enum.Material.Air then
+				lastJumpTime = now
+				pendingJump = true
+				dbg("JUMP")
+			end
+
+			local speedOkForDive = (ballSpeed >= CFG.DIVE_MIN_SPEED) or (goalState == 1 and margin < 0)
+			if diveEnabled and speedOkForDive and now - lastDiveTime >= CFG.DIVE_COOLDOWN then
+				local side, lat, cpx, cpy, cpz, ctp, cdp = classifyPassM(M, rootPos.X, rootPos.Y, rootPos.Z,
+					ballVel.X, ballVel.Z, 0, horizon, CFG.SAMPLE_STEP, CFG.SIDE_MIN_LAT)
+				local effectiveDiveLead = CFG.DIVE_LEAD_TIME
+				if CFG.DIVE_DYNAMIC_LEAD then
+					effectiveDiveLead = clampNum(0.18 + math.abs(lat) * 0.018, 0.18, CFG.DIVE_LEAD_TIME)
+				end
+				local tHit = timeToEnterRadiusM(rootPos.X, rootPos.Y, rootPos.Z, M, CFG.DIVE_TRIGGER_RADIUS,
+					CFG.HORIZON, CFG.SAMPLE_STEP)
+				local diveNow, diveWhy = shouldDiveM({
+					enabled = true,
+					cooldownOk = true,
+					threatened = true,
+					ballDist = ballDist,
+					closeNoDive = CFG.CLOSE_NO_DIVE_RANGE,
+					tHit = tHit,
+					diveLead = effectiveDiveLead,
+					goalState = goalState,
+					cdp = cdp,
+					ctp = ctp,
+					maxReach = CFG.DIVE_MAX_REACH,
+					skipPass = CFG.DIVE_SKIP_PASS_DIST,
+					high = (cpy - base) >= CFG.JUMP_MIN_HEIGHT,
+					side = side,
+					lat = lat,
+					sideMin = CFG.SIDE_MIN_LAT,
+					forceAngled = CFG.DIVE_FORCE_ANGLED,
+					diveOnCenterHigh = CFG.DIVE_ON_CENTER_HIGH,
+					onlyWhenNeeded = CFG.DIVE_ONLY_WHEN_NEEDED,
+					margin = margin,
+					walkMargin = CFG.DIVE_WALK_MARGIN,
+				})
+				if diveWhy == "walk_ok" then
+					dbg("WALK_OK")
+				end
+
+				if diveNow then
+					local tDive = clampNum(math.min(ctp or effectiveDiveLead, tHit or effectiveDiveLead), 0.05, effectiveDiveLead)
+					local aimX, _, aimZ = modelPoint(M, tDive)
+					local adx, adz = aimX - rootPos.X, aimZ - rootPos.Z
+					if adx * adx + adz * adz < 0.5 then
+						aimX, aimZ = cpx, cpz
+						adx, adz = aimX - rootPos.X, aimZ - rootPos.Z
+					end
+					if adx * adx + adz * adz < 0.25 then
+						aimX, aimZ = ballPos.X, ballPos.Z
+						adx, adz = aimX - rootPos.X, aimZ - rootPos.Z
+					end
+					local flat = Vector3.new(aimX, rootPos.Y, aimZ)
+					if (flat - rootPos).Magnitude > 0.5 then
+						root.CFrame = CFrame.lookAt(rootPos, flat)
+					end
+					if tryDive() then
+						noChaseUntil = now + CFG.DIVE_CHASE_PAUSE
+						local alen = math.sqrt(adx * adx + adz * adz)
+						if alen > 1e-3 then
+							diveMoveDir = Vector3.new(adx / alen, 0, adz / alen)
+							diveMoveUntil = now + CFG.DIVE_MOVE_TIME
+							dbg(side == 0 and "DIVE" or (side < 0 and "DIVE_LEFT" or "DIVE_RIGHT"))
+						end
+						return
+					end
+				end
+			end
+		end
+	end
+
+	local epochChanged = (lastPlanEpoch ~= curveBuf.epoch)
+	lastPlanEpoch = curveBuf.epoch
+	local mx, mz, mag, status = moveCommandM(planState, px, pz, tp, reachable, rootPos.X, rootPos.Z, walk,
+		CFG.MOVE_COVER_RADIUS, CFG.MOVE_COVER_NEAR, CFG.MOVE_START_HYST, CFG.PLAN_TAU, CFG.PLAN_SNAP_DIST,
+		CFG.PLAN_STALE, CFG.MOVE_BRAKE_TIME, dt, now, epochChanged)
+	if status == 0 then
+		dbg("STAND")
+		return
+	end
+	dbg(status == 1 and "MOVE" or "MOVE_LATE")
+	pendingMove = Vector3.new(mx, 0, mz) * mag
+end
+
+local function step(dt)
+	pendingMove = nil
+	pendingFace = nil
+	if diveMoveDir and os.clock() < diveMoveUntil then
+		pendingMove = diveMoveDir
+	end
+	stepInner(dt)
+end
+
+------------------------------------------------------------------
+-- Dieu khien bang phim
+------------------------------------------------------------------
+table.insert(connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then
+		return
+	end
+	if input.KeyCode == CFG.TOGGLE_KEY then
+		enabled = not enabled
+		if not enabled then
+			trackedBall = nil
+			lastBallPos = nil
+			pendingMove = nil
+			pendingFace = nil
+			pendingJump = false
+		end
+		updateUIState()
+	elseif input.KeyCode == CFG.DIVE_TOGGLE_KEY then
+		diveEnabled = not diveEnabled
+		updateQuickUI()
+	end
+end))
+
+table.insert(connections, RunService.Heartbeat:Connect(step))
+
+local MOVE_BIND = "AutoGKMove"
+pcall(RunService.UnbindFromRenderStep, RunService, MOVE_BIND)
+RunService:BindToRenderStep(MOVE_BIND, Enum.RenderPriority.Input.Value + 1, applyMove)
+
+table.insert(connections, player.CharacterAdded:Connect(function()
+	pendingMove = nil
+	pendingFace = nil
+	pendingJump = false
+	diveMoveDir = nil
+	diveMoveUntil = 0
+	noChaseUntil = 0
+	autoRotateOwned = false
+	moveDriving = false
+	planState.moving = false
+	planState.at = -math.huge
+	trackedBall = nil
+	lastBallPos = nil
+end))
+
+table.insert(connections, player.AncestryChanged:Connect(function(_, parent)
+	if not parent then
+		hideTracer(ballLine, ballDot)
+		hideTracer(predictLine, predictDot)
+	end
+end))
+
+env.__AutoGKCleanup = function()
+	pcall(RunService.UnbindFromRenderStep, RunService, MOVE_BIND)
+	if CFG.PERSIST_TRUST and CFG.AUTO_TRUST then
+		env.__AutoGKTrust = CFG.CURVE_TRUST
+	end
+	pendingMove = nil
+	pendingFace = nil
+	restoreAutoRotate()
+	if moveDriving then
+		pcall(function()
+			local _, _, hum = getCharacterParts()
+			if hum then
+				hum:Move(Vector3.zero, false)
+			end
+		end)
+		moveDriving = false
+	end
+	for _, c in ipairs(connections) do
+		c:Disconnect()
+	end
+	table.clear(connections)
+	enabled = false
+	if borderTween then
+		borderTween:Cancel()
+	end
+	if screenGui then
+		screenGui:Destroy()
+	end
+	if tracerGui then
+		tracerGui:Destroy()
+	end
+end
