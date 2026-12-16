@@ -1,4 +1,4 @@
--- AutoGK v14 (chi Humanoid): v13 + sua loi + giam chi phi moi frame + mountGui chong mat UI.
+-- AutoGK v14 (chi Humanoid): v13 + sua loi + giam chi phi moi frame + mountGui chong mat UI + chuan huong Dive.
 -- Phim: K bat/tat (hoac bam truc tiep tren UI), J Dive.
 
 local Players = game:GetService("Players")
@@ -1310,6 +1310,37 @@ local function tryDive()
 	return false
 end
 
+local function executeDiveToward(root, humanoid, rootPos, aimX, aimZ, fallbackPos, now)
+	local adx = aimX - rootPos.X
+	local adz = aimZ - rootPos.Z
+	if adx * adx + adz * adz < 0.25 and fallbackPos then
+		adx = fallbackPos.X - rootPos.X
+		adz = fallbackPos.Z - rootPos.Z
+		aimX, aimZ = fallbackPos.X, fallbackPos.Z
+	end
+
+	local alen = math.sqrt(adx * adx + adz * adz)
+	local diveDir = nil
+	if alen > 1e-3 then
+		diveDir = Vector3.new(adx / alen, 0, adz / alen)
+		root.CFrame = CFrame.lookAt(rootPos, Vector3.new(aimX, rootPos.Y, aimZ))
+		if humanoid and humanoid.Health > 0 then
+			humanoid:Move(diveDir, false)
+			moveDriving = true
+		end
+	end
+
+	if tryDive() then
+		noChaseUntil = now + CFG.DIVE_CHASE_PAUSE
+		if diveDir then
+			diveMoveDir = diveDir
+			diveMoveUntil = now + CFG.DIVE_MOVE_TIME
+		end
+		return true
+	end
+	return false
+end
+
 local function autoShootIfHolding(character, root)
 	if not (CFG.AUTO_GOALIE_SHOOT and goalieShootRemote and playerHasBall(character)) then
 		return false
@@ -1823,16 +1854,7 @@ local function stepInner(dt)
 			local carrierDist = flatCarrier.Magnitude
 			if carrierDist <= CFG.CARRIER_RUSH_RANGE then
 				if diveEnabled and carrierDist <= CFG.CARRIER_DIVE_RANGE and now - lastDiveTime >= CFG.DIVE_COOLDOWN then
-					local lookPos = Vector3.new(carrierPos.X, rootPos.Y, carrierPos.Z)
-					if carrierDist > 0.5 then
-						root.CFrame = CFrame.lookAt(rootPos, lookPos)
-					end
-					if tryDive() then
-						noChaseUntil = now + CFG.DIVE_CHASE_PAUSE
-						if carrierDist > 1e-3 then
-							diveMoveDir = flatCarrier.Unit
-							diveMoveUntil = now + CFG.DIVE_MOVE_TIME
-						end
+					if executeDiveToward(root, humanoid, rootPos, carrierPos.X, carrierPos.Z, carrierPos, now) then
 						dbg("DIVE_CARRIER")
 						return
 					end
@@ -1887,34 +1909,6 @@ local function stepInner(dt)
 		return
 	end
 
-	if CFG.DIVE_CLOSE_ENABLED and gkOk and diveEnabled
-		and ballDist <= CFG.DIVE_CLOSE_RANGE and ballDist > CFG.CLOSE_NO_DIVE_RANGE
-		and now - lastDiveTime >= CFG.DIVE_COOLDOWN then
-		local flatVelC = Vector3.new(ballVel.X, 0, ballVel.Z)
-		local flatToMe = Vector3.new(rootPos.X - ballPos.X, 0, rootPos.Z - ballPos.Z)
-		local notMovingAway = (ballSpeed < CFG.DIVE_CLOSE_MIN_SPEED)
-			or (flatVelC.Magnitude > 1 and flatToMe.Magnitude > 0.1 and flatVelC.Unit:Dot(flatToMe.Unit) > -0.25)
-		if notMovingAway and ballSpeed >= CFG.DIVE_CLOSE_MIN_SPEED then
-			local tDive = clampNum(ballDist / math.max(ballSpeed, 30), 0.04, 0.22)
-			local ax, _, az = modelPoint(M, tDive)
-			local adx, adz = ax - rootPos.X, az - rootPos.Z
-			local flat = Vector3.new(ax, rootPos.Y, az)
-			if (flat - rootPos).Magnitude > 0.4 then
-				root.CFrame = CFrame.lookAt(rootPos, flat)
-			end
-			if tryDive() then
-				noChaseUntil = now + CFG.DIVE_CHASE_PAUSE
-				local alen = math.sqrt(adx * adx + adz * adz)
-				if alen > 1e-3 then
-					diveMoveDir = Vector3.new(adx / alen, 0, adz / alen)
-					diveMoveUntil = now + CFG.DIVE_MOVE_TIME
-				end
-				dbg("DIVE_13")
-				return
-			end
-		end
-	end
-
 	local qx, qy, qz, _, dMin =
 		closestApproachM(rootPos.X, rootPos.Y, rootPos.Z, M, lead, CFG.HORIZON, CFG.SAMPLE_STEP)
 	local point = Vector3.new(qx, qy, qz)
@@ -1924,6 +1918,26 @@ local function stepInner(dt)
 	local goalState, tGoal = 0, nil
 	if CFG.GOAL_AWARE then
 		goalState, tGoal = evalGoalThreat(rootPos, M, now)
+	end
+
+	if CFG.DIVE_CLOSE_ENABLED and gkOk and diveEnabled
+		and ballDist <= CFG.DIVE_CLOSE_RANGE and ballDist > CFG.CLOSE_NO_DIVE_RANGE
+		and goalState ~= -1
+		and now - lastDiveTime >= CFG.DIVE_COOLDOWN then
+		local flatVelC = Vector3.new(ballVel.X, 0, ballVel.Z)
+		local flatToMe = Vector3.new(rootPos.X - ballPos.X, 0, rootPos.Z - ballPos.Z)
+		local movingTowardClose = (flatVelC.Magnitude > 1 and flatToMe.Magnitude > 0.1 and flatVelC.Unit:Dot(flatToMe.Unit) > 0.1)
+		if (goalState == 1 or movingTowardClose) and ballSpeed >= CFG.DIVE_CLOSE_MIN_SPEED then
+			local cax, _, caz, _, cad = closestApproachM(rootPos.X, rootPos.Y, rootPos.Z, M, 0, 0.45, CFG.SAMPLE_STEP)
+			if cad <= CFG.DIVE_MAX_REACH and (CFG.DIVE_SKIP_PASS_DIST <= 0 or cad > CFG.DIVE_SKIP_PASS_DIST) then
+				if executeDiveToward(root, humanoid, rootPos, cax, caz, ballPos, now) then
+					lastPredictPoint = Vector3.new(cax, rootPos.Y, caz)
+					lastPredictAt = now
+					dbg("DIVE_13")
+					return
+				end
+			end
+		end
 	end
 
 	if CFG.IGNORE_OVER_BAR and goalState ~= 1 and point.Y > maxRootY + CFG.OVER_BAR_SLACK then
@@ -2049,29 +2063,14 @@ local function stepInner(dt)
 				end
 
 				if diveNow then
-					local tDive = clampNum(math.min(ctp or effectiveDiveLead, tHit or effectiveDiveLead), 0.05, effectiveDiveLead)
-					local aimX, _, aimZ = modelPoint(M, tDive)
-					local adx, adz = aimX - rootPos.X, aimZ - rootPos.Z
-					if adx * adx + adz * adz < 0.5 then
-						aimX, aimZ = cpx, cpz
-						adx, adz = aimX - rootPos.X, aimZ - rootPos.Z
+					local aimX, aimZ = cpx, cpz
+					if (aimX - rootPos.X) ^ 2 + (aimZ - rootPos.Z) ^ 2 < 0.25 then
+						aimX, aimZ = px, pz
 					end
-					if adx * adx + adz * adz < 0.25 then
-						aimX, aimZ = ballPos.X, ballPos.Z
-						adx, adz = aimX - rootPos.X, aimZ - rootPos.Z
-					end
-					local flat = Vector3.new(aimX, rootPos.Y, aimZ)
-					if (flat - rootPos).Magnitude > 0.5 then
-						root.CFrame = CFrame.lookAt(rootPos, flat)
-					end
-					if tryDive() then
-						noChaseUntil = now + CFG.DIVE_CHASE_PAUSE
-						local alen = math.sqrt(adx * adx + adz * adz)
-						if alen > 1e-3 then
-							diveMoveDir = Vector3.new(adx / alen, 0, adz / alen)
-							diveMoveUntil = now + CFG.DIVE_MOVE_TIME
-							dbg(side == 0 and "DIVE" or (side < 0 and "DIVE_LEFT" or "DIVE_RIGHT"))
-						end
+					if executeDiveToward(root, humanoid, rootPos, aimX, aimZ, ballPos, now) then
+						lastPredictPoint = Vector3.new(aimX, cpy, aimZ)
+						lastPredictAt = now
+						dbg(side == 0 and "DIVE" or (side < 0 and "DIVE_LEFT" or "DIVE_RIGHT"))
 						return
 					end
 				end
